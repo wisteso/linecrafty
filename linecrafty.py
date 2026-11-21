@@ -3,6 +3,7 @@ r"""linecrafty - turn color pictures into coloring-book pages, locally.
 
 Pipeline:
   1. FLUX.1 Kontext dev (via a headless ComfyUI) redraws the picture as line art.
+                                          (with --raw, also kept -> <name>_raw.png)
   2. 4x-AnimeSharp upscales it 4x.
   3. Cleanup: grey -> pure black/white, specks removed  -> <name>_lineart.png
   4. With --svg, vtracer traces it to vectors            -> <name>_lineart.svg
@@ -345,8 +346,7 @@ def main(argv: list[str] | None = None) -> None:
         prog="linecrafty",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Turn color pictures into coloring-book pages using local AI (runs on this PC).\n"
-                    "For each picture it writes <name>_lineart.png (the page to print) and <name>_raw.png\n"
-                    "(the model's direct output) to the output folder.",
+                    "For each picture it writes <name>_lineart.png (the page to print) to the output folder.",
         epilog="examples:\n"
                "  linecrafty                                 convert everything in the input folder\n"
                "  linecrafty photo.jpg                       one picture, full style\n"
@@ -377,6 +377,10 @@ def main(argv: list[str] | None = None) -> None:
                    help="also write <name>_lineart.svg, a vector version that stays sharp at any size "
                         "(posters, editing in Inkscape/Illustrator). Adds a few seconds per page. "
                         "Off by default.")
+    g.add_argument("--raw", action="store_true",
+                   help="also write <name>_raw.png, the local AI's drawing before upscaling and cleanup "
+                        "(smaller, with grey tones). Handy for telling whether a problem comes from the "
+                        "model or from the cleanup settings. Off by default.")
     g.add_argument("--open", action="store_true",
                    help="open the output folder when finished.")
 
@@ -472,7 +476,8 @@ def main(argv: list[str] | None = None) -> None:
             t0 = time.time()
             print(f"[{n}/{len(jobs)}] {f.name} -> {stem}  (seed {seed}) ...", end="", flush=True)
             res = run_workflow(build_workflow(in_name, prompt, seed, a.steps, a.guidance, stem, mp))
-            shutil.copy(res["save_raw"], out_dir / f"{stem}_raw.png")
+            if a.raw:
+                shutil.copy(res["save_raw"], out_dir / f"{stem}_raw.png")
             clean = clean_lineart(res["save_up"], a.black, a.white, a.speck)
             png = out_dir / f"{stem}_lineart.png"
             Image.fromarray(clean).save(png, dpi=(600, 600))

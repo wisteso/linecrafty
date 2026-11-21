@@ -75,8 +75,8 @@ A page takes about 2-4 minutes (simple: about 1 minute) on an 8 GB card. When it
 | File | |
 |---|---|
 | `name_lineart.png` | The coloring page, 3328x4992. Print this one. |
-| `name_raw.png` | The local AI's direct output, before cleanup |
 | `name_lineart.svg` | Only with `--svg` (command line): vector version, sharp at any size |
+| `name_raw.png` | Only with `--raw` (command line): the local AI's drawing before upscaling and cleanup, for troubleshooting |
 
 Every run draws a slightly different version, so if you don't like one, run it again.
 
@@ -91,6 +91,7 @@ python linecrafty.py photo.jpg                       # full style -> output/
 python linecrafty.py photo.jpg --style all           # full + simple + nobg
 python linecrafty.py photo.jpg --variants 3          # three different takes
 python linecrafty.py photo.jpg --svg                 # also write a vector SVG
+python linecrafty.py photo.jpg --raw                 # also keep the AI's drawing before cleanup
 python linecrafty.py photo.jpg --extra "Leave out the dog."
 python linecrafty.py some/folder -o some/pages       # a whole folder
 python linecrafty.py photo.jpg --keep-server         # keep models loaded; later runs start faster
