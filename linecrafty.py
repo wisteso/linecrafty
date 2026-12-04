@@ -42,10 +42,10 @@ sys.path.insert(0, str(ROOT / "lib"))  # vtracer lives here (pip --target), keep
 
 try:  # these come from ComfyUI's Python; main() re-launches under it if we were started with another one
     import numpy as np  # noqa: E402
-    from PIL import Image  # noqa: E402
+    from PIL import Image, ImageOps  # noqa: E402
     from scipy import ndimage  # noqa: E402
 except ImportError:
-    np = Image = ndimage = None
+    np = Image = ImageOps = ndimage = None
 
 WORK = ROOT / "comfy"
 CONFIG = ROOT / "config.json"
@@ -77,6 +77,12 @@ STYLES = {
 # Prompting alone barely simplifies, so "simple" is also generated at low resolution:
 # with few pixels the model can only draw a handful of bold strokes; the 4x upscaler sharpens them.
 STYLE_MEGAPIXELS = {"simple": 0.3}
+# The ~1 MP image shapes FLUX Kontext was trained on (ComfyUI's PREFERRED_KONTEXT_RESOLUTIONS).
+KONTEXT_RESOLUTIONS = [
+    (672, 1568), (688, 1504), (720, 1456), (752, 1392), (800, 1328), (832, 1248), (880, 1184),
+    (944, 1104), (1024, 1024), (1104, 944), (1184, 880), (1248, 832), (1328, 800), (1392, 752),
+    (1456, 720), (1504, 688), (1568, 672),
+]
 
 
 def load_config() -> dict:
@@ -217,13 +223,14 @@ def stop_server(proc: subprocess.Popen | None = None) -> None:
 
 def build_workflow(image_name: str, prompt: str, seed: int, steps: int, guidance: float,
                    prefix: str, megapixels: float | None = None) -> dict:
-    if megapixels:
-        scale = {"class_type": "ImageScaleToTotalPixels",
-                 "inputs": {"image": ["load", 0], "upscale_method": "area",
-                            "megapixels": megapixels, "resolution_steps": 16}}
-    else:  # Kontext's preferred ~1MP size for this aspect ratio
-        scale = {"class_type": "FluxKontextImageScale", "inputs": {"image": ["load", 0]}}
-    return {
+    wf = {
+        # Without megapixels, prepare_input already made the picture one of Kontext's sizes.
+        "scale": {"class_type": "ImageScaleToTotalPixels",
+                  "inputs": {"image": ["load", 0], "upscale_method": "area",
+                             "megapixels": megapixels, "resolution_steps": 16}},
+    } if megapixels else {}
+    pixels = ["scale", 0] if megapixels else ["load", 0]
+    return wf | {
         "unet": {"class_type": "UNETLoader",
                  "inputs": {"unet_name": "flux1-dev-kontext_fp8_scaled.safetensors", "weight_dtype": "default"}},
         "clip": {"class_type": "DualCLIPLoader",
@@ -231,8 +238,7 @@ def build_workflow(image_name: str, prompt: str, seed: int, steps: int, guidance
                             "clip_name2": "t5xxl_fp8_e4m3fn_scaled.safetensors", "type": "flux"}},
         "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "ae.safetensors"}},
         "load": {"class_type": "LoadImage", "inputs": {"image": image_name}},
-        "scale": scale,
-        "enc": {"class_type": "VAEEncode", "inputs": {"pixels": ["scale", 0], "vae": ["vae", 0]}},
+        "enc": {"class_type": "VAEEncode", "inputs": {"pixels": pixels, "vae": ["vae", 0]}},
         "text": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
         "ref": {"class_type": "ReferenceLatent", "inputs": {"conditioning": ["text", 0], "latent": ["enc", 0]}},
         "guid": {"class_type": "FluxGuidance", "inputs": {"conditioning": ["ref", 0], "guidance": guidance}},
@@ -278,8 +284,43 @@ def run_workflow(wf: dict) -> dict[str, Path]:
 
 # --------------------------------------------------------------------------- cleanup
 
-def clean_lineart(img_path: Path, black: int, white: int, speck: int) -> np.ndarray:
-    g = np.asarray(Image.open(img_path).convert("L"), dtype=np.float32)
+def prepare_input(src: Path, dest: Path, megapixels: float | None) -> tuple | None:
+    """Save the picture as a PNG for ComfyUI, upright and with transparency turned white.
+
+    For the full-size styles it's also padded with white to the nearest shape Kontext was trained on
+    and resized to exactly that size. ComfyUI's FluxKontextImageScale would get there by cropping the
+    middle instead, cutting 5-10% off the edges of most pictures. Returns where the real picture sits
+    inside the padded one, as fractions (left, top, right, bottom), so it can be cut back out of the
+    result; None when nothing was padded.
+    """
+    im = ImageOps.exif_transpose(Image.open(src))
+    if im.mode in ("RGBA", "LA", "P", "PA"):
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+    im = im.convert("RGB")
+    if megapixels:  # ImageScaleToTotalPixels keeps the shape, so nothing to pad
+        im.save(dest)
+        return None
+    w, h = im.size
+    tw, th = min(KONTEXT_RESOLUTIONS, key=lambda r: abs(w / h - r[0] / r[1]))
+    nw, nh = (round(h * tw / th), h) if w / h < tw / th else (w, round(w * th / tw))
+    left, top = (nw - w) // 2, (nh - h) // 2
+    canvas = Image.new("RGB", (nw, nh), "white")
+    canvas.paste(im, (left, top))
+    canvas.resize((tw, th), Image.LANCZOS).save(dest)
+    return (left / nw, top / nh, (left + w) / nw, (top + h) / nh)
+
+
+def unpad(im: Image.Image, box: tuple | None) -> Image.Image:
+    """Cut the real picture back out of a result made from a padded input (see prepare_input)."""
+    if not box:
+        return im
+    w, h = im.size
+    return im.crop((round(box[0] * w), round(box[1] * h), round(box[2] * w), round(box[3] * h)))
+
+
+def clean_lineart(img_path: Path, black: int, white: int, speck: int, box: tuple | None = None) -> np.ndarray:
+    g = np.asarray(unpad(Image.open(img_path), box).convert("L"), dtype=np.float32)
     # Levels: darker than `black` -> ink, lighter than `white` -> paper, smooth ramp between
     # (keeps anti-aliased edges instead of jaggies).
     out = (np.clip((g - black) / max(1, white - black), 0, 1) * 255).astype(np.uint8)
@@ -471,14 +512,14 @@ def main(argv: list[str] | None = None) -> None:
     svg_warned = False
     try:
         for n, (f, stem, prompt, seed, mp) in enumerate(jobs, 1):
-            in_name = f"{uuid.uuid4().hex[:8]}{f.suffix.lower()}"
-            shutil.copy(f, WORK / "input" / in_name)
+            in_name = f"{uuid.uuid4().hex[:8]}.png"
+            box = prepare_input(f, WORK / "input" / in_name, mp)
             t0 = time.time()
             print(f"[{n}/{len(jobs)}] {f.name} -> {stem}  (seed {seed}) ...", end="", flush=True)
             res = run_workflow(build_workflow(in_name, prompt, seed, a.steps, a.guidance, stem, mp))
             if a.raw:
-                shutil.copy(res["save_raw"], out_dir / f"{stem}_raw.png")
-            clean = clean_lineart(res["save_up"], a.black, a.white, a.speck)
+                unpad(Image.open(res["save_raw"]), box).save(out_dir / f"{stem}_raw.png")
+            clean = clean_lineart(res["save_up"], a.black, a.white, a.speck, box)
             png = out_dir / f"{stem}_lineart.png"
             Image.fromarray(clean).save(png, dpi=(600, 600))
             if a.svg and not to_svg(png, out_dir / f"{stem}_lineart.svg") and not svg_warned:

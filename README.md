@@ -74,7 +74,7 @@ A page takes about 2-4 minutes (simple: about 1 minute) on an 8 GB card. When it
 
 | File | |
 |---|---|
-| `name_lineart.png` | The coloring page, 3328x4992. Print this one. |
+| `name_lineart.png` | The coloring page, the same shape as your picture (about 3300x5000 for a 2:3 picture). Print this one. |
 | `name_lineart.svg` | Only with `--svg` (command line): vector version, sharp at any size |
 | `name_raw.png` | Only with `--raw` (command line): the local AI's drawing before upscaling and cleanup, for troubleshooting |
 
@@ -133,10 +133,11 @@ wrappers that find a Python to run them with.
 1. `linecrafty.py` starts its own hidden ComfyUI (using your install's code and Python) on port 8288,
    with custom nodes disabled and its own input/output/user folders under `comfy/`. Your ComfyUI's
    settings and workflows are untouched.
-2. FLUX.1 Kontext dev (fp8) gets the picture plus an instruction prompt (see `STYLES` in
-   `linecrafty.py`). "simple" also runs at ~0.3 MP, because the model ignores "use fewer lines" but
-   can't fit fine detail into fewer pixels.
-3. 4x-AnimeSharp upscales the result 4x.
+2. The picture is padded with white to the nearest image shape the model was trained on (instead of
+   cropping it, which would cut off its edges), then FLUX.1 Kontext dev (fp8) gets it plus an
+   instruction prompt (see `STYLES` in `linecrafty.py`). "simple" instead runs at ~0.3 MP, because
+   the model ignores "use fewer lines" but can't fit fine detail into fewer pixels.
+3. 4x-AnimeSharp upscales the result 4x, and the padding is trimmed off again.
 4. Levels push grey to pure black or white, small specks are removed, and with `--svg` vtracer traces the SVG.
 
 `config.json` (written by setup) records which ComfyUI to use. Re-run setup if you move or
