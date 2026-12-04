@@ -83,6 +83,9 @@ KONTEXT_RESOLUTIONS = [
     (944, 1104), (1024, 1024), (1104, 944), (1184, 880), (1248, 832), (1328, 800), (1392, 752),
     (1456, 720), (1504, 688), (1568, 672),
 ]
+# --hires draws at 1.5x those pixels: faces and small figures keep their noses, lips and teeth, but it's
+# about twice as slow and backgrounds come out a bit sparser, so it's opt-in.
+HIRES_AREA = 1.5
 
 
 def load_config() -> dict:
@@ -284,7 +287,7 @@ def run_workflow(wf: dict) -> dict[str, Path]:
 
 # --------------------------------------------------------------------------- cleanup
 
-def prepare_input(src: Path, dest: Path, megapixels: float | None) -> tuple | None:
+def prepare_input(src: Path, dest: Path, megapixels: float | None, area: float = 1.0) -> tuple | None:
     """Save the picture as a PNG for ComfyUI, upright and with transparency turned white.
 
     For the full-size styles it's also padded with white to the nearest shape Kontext was trained on
@@ -304,6 +307,9 @@ def prepare_input(src: Path, dest: Path, megapixels: float | None) -> tuple | No
     w, h = im.size
     tw, th = min(KONTEXT_RESOLUTIONS, key=lambda r: abs(w / h - r[0] / r[1]))
     nw, nh = (round(h * tw / th), h) if w / h < tw / th else (w, round(w * th / tw))
+    if area != 1.0:  # --hires: same shape, `area` times the pixels (kept a multiple of 16)
+        k = area ** 0.5
+        tw, th = round(tw * k / 16) * 16, round(th * k / 16) * 16
     left, top = (nw - w) // 2, (nh - h) // 2
     canvas = Image.new("RGB", (nw, nh), "white")
     canvas.paste(im, (left, top))
@@ -426,6 +432,11 @@ def main(argv: list[str] | None = None) -> None:
                    help="open the output folder when finished.")
 
     g = ap.add_argument_group("drawing (what the local AI draws)")
+    g.add_argument("--hires", action="store_true",
+                   help="draw at 1.5x the usual resolution (full and nobg styles). Faces keep more detail, "
+                        "like the nose and the teeth in an open mouth, which the model sometimes leaves out "
+                        "when it's also drawing a busy background. Takes about twice as long per page, and "
+                        "backgrounds can come out a little sparser. Off by default.")
     g.add_argument("--extra", metavar='"TEXT"', default="",
                    help="an extra instruction in plain English, added to the end of the built-in prompt. "
                         'Put it in quotes. Example: --extra "Leave out the dog." or '
@@ -457,10 +468,11 @@ def main(argv: list[str] | None = None) -> None:
                    help="brightness level, from 0 (black) to 255 (white). Anything at least this light "
                         "becomes pure white paper. Lower it (e.g. 170) to wipe out light grey smudges and "
                         "faint background lines. Must be above --black. Default: 200.")
-    g.add_argument("--speck", metavar="PIXELS", type=int, default=60,
-                   help="remove isolated ink dots smaller than this many pixels (on the upscaled ~3328x4992 "
-                        "page; 60 px is about a 0.5 mm dot when printed on letter paper). Raise it "
-                        "(e.g. 200) to clear more dust; 0 keeps everything. Default: 60.")
+    g.add_argument("--speck", metavar="PIXELS", type=int, default=25,
+                   help="remove isolated ink dots smaller than this many pixels (on the upscaled ~3300x5000 "
+                        "page; 25 px is about a 0.3 mm dot when printed on letter paper). Raise it "
+                        "(e.g. 60) to clear more dust, at the risk of losing tiny details like nostrils; "
+                        "0 keeps everything. Default: 25.")
 
     g = ap.add_argument_group("engine (the hidden ComfyUI that runs the local AI)")
     g.add_argument("--keep-server", action="store_true",
@@ -513,7 +525,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         for n, (f, stem, prompt, seed, mp) in enumerate(jobs, 1):
             in_name = f"{uuid.uuid4().hex[:8]}.png"
-            box = prepare_input(f, WORK / "input" / in_name, mp)
+            box = prepare_input(f, WORK / "input" / in_name, mp, HIRES_AREA if a.hires else 1.0)
             t0 = time.time()
             print(f"[{n}/{len(jobs)}] {f.name} -> {stem}  (seed {seed}) ...", end="", flush=True)
             res = run_workflow(build_workflow(in_name, prompt, seed, a.steps, a.guidance, stem, mp))

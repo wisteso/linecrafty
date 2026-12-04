@@ -78,7 +78,9 @@ A page takes about 2-4 minutes (simple: about 1 minute) on an 8 GB card. When it
 | `name_lineart.svg` | Only with `--svg` (command line): vector version, sharp at any size |
 | `name_raw.png` | Only with `--raw` (command line): the local AI's drawing before upscaling and cleanup, for troubleshooting |
 
-Every run draws a slightly different version, so if you don't like one, run it again.
+Every run draws a slightly different version, so if you don't like one, run it again. If a face
+comes out missing details (no nose, or an open mouth filled in black), try `--hires` from the
+command line.
 
 ## Command line
 
@@ -90,6 +92,7 @@ Python of your own: use `launcher-windows\linecrafty.cmd` instead; see the Windo
 python linecrafty.py photo.jpg                       # full style -> output/
 python linecrafty.py photo.jpg --style all           # full + simple + nobg
 python linecrafty.py photo.jpg --variants 3          # three different takes
+python linecrafty.py photo.jpg --hires               # more facial detail, about twice as slow
 python linecrafty.py photo.jpg --svg                 # also write a vector SVG
 python linecrafty.py photo.jpg --raw                 # also keep the AI's drawing before cleanup
 python linecrafty.py photo.jpg --extra "Leave out the dog."
@@ -102,13 +105,14 @@ Fine-tuning:
 
 | Option | Default | What it does |
 |---|---|---|
+| `--hires` | off | Draws at 1.5x resolution. Use it when a face comes out missing its nose, lips or teeth. About twice as slow; backgrounds can be a little sparser |
 | `--extra "TEXT"` | none | Extra plain-English instruction, e.g. `--extra "Give her a crown."` |
 | `--seed N` | random | Same picture + seed + settings = same page again |
 | `--steps N` | 24 | Refinement passes, 16-32. Fewer = faster drafts, more = slightly cleaner |
 | `--guidance N` | 2.5 | How literally the instruction is followed, 1.5-4.0. Raise it if color or shading sneaks through |
 | `--black 0-255` | 90 | Brightness (0 = black, 255 = white) at or below which grey becomes solid ink. Raise for bolder lines |
 | `--white 0-255` | 200 | Brightness at or above which grey becomes white paper. Lower it to wipe out faint smudges |
-| `--speck PIXELS` | 60 | Removes isolated ink dots smaller than this many pixels (60 px is about 0.5 mm printed) |
+| `--speck PIXELS` | 25 | Removes isolated ink dots smaller than this many pixels (25 px is about 0.3 mm printed). Raise to clear dust, at the risk of losing tiny details like nostrils |
 
 ## Repo layout
 
